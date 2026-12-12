@@ -4,6 +4,8 @@
 
 Can a reviewer verify that a factory corrected an obsolete label? This Evidence Passport demo checks two snapshots of the same synthetic production lot. It reports outstanding issues and leaves the release decision to a person.
 
+**Reviewing a real order?** [Explore IntelFactor’s paid Order Assurance Pilot](https://www.intelfactor.ai/pilot/). We review the evidence for one production lot and flag missing or conflicting records in an Evidence Passport. You decide whether to ship.
+
 ## Compare the reports
 
 Use Python 3.12 with the standard library. No installation of packages or credentials is required.
