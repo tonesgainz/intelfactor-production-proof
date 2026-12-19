@@ -1,0 +1,11 @@
+IntelFactor Production Proof
+Copyright 2026 IntelFactor Systems LLC
+
+This product includes software developed by IntelFactor Systems LLC.
+
+sampling.py encodes numeric sampling-plan values (code letters, sample sizes,
+acceptance and rejection numbers) for ISO 2859-1 single sampling, normal
+inspection, general inspection level II. No text, tables or figures from the
+standard are reproduced. ISO 2859-1 is published by the International
+Organization for Standardization; check the plans against a licensed copy
+before relying on them.

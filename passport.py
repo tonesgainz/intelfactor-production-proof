@@ -2,10 +2,13 @@
 
 import argparse
 from datetime import datetime
+from decimal import Decimal
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import sys
 
 from sampling import check as check_sampling
@@ -41,6 +44,34 @@ def indexed(records, kind, names, optional=""):
     return result
 
 
+def read_regular_file(path):
+    """Yield the bytes of a regular file, refusing symlinks and anything else.
+
+    The checks run on the open file descriptor, so the file cannot be swapped for a
+    symlink between the check and the read.
+    """
+    if path.is_symlink():
+        raise ValueError("expected a regular evidence file")
+    try:
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    except FileNotFoundError:
+        raise ValueError("expected a regular evidence file") from None
+    except OSError as exc:
+        if path.is_symlink():  # O_NOFOLLOW refused a symlink swapped in after the first check
+            raise ValueError("expected a regular evidence file") from None
+        raise
+    with os.fdopen(descriptor, "rb") as source:
+        opened = os.fstat(source.fileno())
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValueError("expected a regular evidence file")
+        # Where O_NOFOLLOW does not exist (Windows), make sure the path still names the
+        # file that was opened and is not a symlink.
+        current = os.lstat(path)
+        if stat.S_ISLNK(current.st_mode) or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+            raise ValueError("evidence file changed while it was being read")
+        yield from iter(lambda: source.read(65536), b"")
+
+
 def verify_evidence(record, scope, requirements, directory):
     fields(record["scope"], "order lot revision", "evidence scope")
     if record["scope"] != scope:
@@ -58,12 +89,9 @@ def verify_evidence(record, scope, requirements, directory):
     if not isinstance(expected, str) or not DIGEST.fullmatch(expected):
         raise ValueError("declared SHA-256 is invalid")
     path = directory / f'{record["id"]}.txt'
-    if path.is_symlink() or not path.is_file():
-        raise ValueError("expected a regular evidence file")
-    with path.open("rb") as source:
-        actual = sha256()
-        for chunk in iter(lambda: source.read(65536), b""):
-            actual.update(chunk)
+    actual = sha256()
+    for chunk in read_regular_file(path):
+        actual.update(chunk)
     if actual.hexdigest() != expected:
         raise ValueError("file SHA-256 differs from the manifest")
 
@@ -172,16 +200,41 @@ def unique_object(pairs):
     return result
 
 
+def exact_float(text):
+    """Parse a JSON decimal, rejecting any value a float cannot hold exactly as written.
+
+    Without this, a value such as 2.5000000000000001 would round to 2.5 and pass as a
+    supported AQL.
+    """
+    value = float(text)
+    if Decimal(text) != Decimal(repr(value)):
+        raise ValueError(f"number {text} cannot be represented exactly")
+    return value
+
+
+def reject_constant(name):
+    raise ValueError(f"{name} is not a valid JSON number")
+
+
+def load_manifest(text):
+    return json.loads(
+        text, object_pairs_hook=unique_object, parse_float=exact_float, parse_constant=reject_constant
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("evidence_directory", type=Path)
     args = parser.parse_args(argv)
     try:
-        manifest = json.loads(args.manifest.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+        manifest = load_manifest(args.manifest.read_text(encoding="utf-8"))
         report = evaluate(manifest, args.evidence_directory)
     except (OSError, ValueError) as exc:
         print(f"Invalid input: {exc}", file=sys.stderr)
+        return 2
+    except RecursionError:
+        print("Invalid input: manifest is nested too deeply", file=sys.stderr)
         return 2
     print(json.dumps(report, indent=2, sort_keys=True))
     return 1 if report["blockers"] else 0
