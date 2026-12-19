@@ -38,3 +38,9 @@ python3 -m unittest discover -s tests -v
 ```
 
 Use synthetic examples when reporting issues. Keep customer documents, production photos, and credentials out of public submissions.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE). Copyright 2026 IntelFactor Systems LLC; see [NOTICE](NOTICE).
+
+The sampling plans are a demonstration, not a validated implementation of ISO 2859-1. Check them against a licensed copy of the standard before you rely on them. A `ready_for_human_review` result never approves a shipment.

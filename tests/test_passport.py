@@ -1,13 +1,14 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from passport import evaluate
+from passport import evaluate, load_manifest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -146,6 +147,60 @@ class PassportTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("AQL", result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def run_cli(self, manifest_text):
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "manifest.json"
+            path.write_text(manifest_text, encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(ROOT / "passport.py"), str(path), str(self.directory)],
+                capture_output=True, text=True, check=False,
+            )
+
+    def test_cli_rejects_decimals_that_round_onto_a_supported_aql(self):
+        text = (EXAMPLES / "ready.json").read_text(encoding="utf-8")
+        self.assertIn('"aql": 2.5', text)
+        for literal in ("2.5000000000000001", "2.4999999999999999", "1e400"):
+            with self.subTest(literal=literal):
+                result = self.run_cli(text.replace('"aql": 2.5', f'"aql": {literal}'))
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("Invalid input", result.stderr)
+                self.assertEqual(result.stdout, "")
+        result = self.run_cli(text.replace('"aql": 2.5', '"aql": 2.50'))
+        self.assertEqual(result.returncode, 0)
+
+    def test_cli_rejects_nan_and_infinity(self):
+        for constant in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(constant=constant):
+                with self.assertRaises(ValueError):
+                    load_manifest(f'{{"x": {constant}}}')
+
+    def test_cli_reports_deeply_nested_manifest_as_invalid_input(self):
+        result = self.run_cli("[" * 100000 + "]" * 100000)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("nested too deeply", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks not available")
+    def test_symlinked_evidence_is_refused(self):
+        with TemporaryDirectory() as temp:
+            directory = Path(temp)
+            shutil.copy(self.directory / "E-REWORK.txt", directory)
+            try:
+                os.symlink(self.directory / "E-INSPECT.txt", directory / "E-INSPECT.txt")
+            except OSError:
+                self.skipTest("cannot create symlinks here")
+            report = evaluate(self.manifest, directory)
+            self.assertEqual(report["status"], "blocked")
+            self.assertTrue(any("E-INSPECT" in r and "regular evidence file" in r for r in report["blockers"]))
+
+    def test_evidence_fixtures_are_checked_out_byte_for_byte(self):
+        # The fixture hashes are of LF files; .gitattributes stops Git from converting them.
+        attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+        self.assertIn("examples/evidence/** -text", attributes)
+        for path in self.directory.glob("*.txt"):
+            with self.subTest(path=path.name):
+                self.assertNotIn(b"\r", path.read_bytes())
 
 
 if __name__ == "__main__":

@@ -1,0 +1,5 @@
+# Evidence fixtures are hashed byte for byte. Never convert their line endings.
+examples/evidence/** -text
+*.py text eol=lf
+*.json text eol=lf
+*.md text eol=lf
